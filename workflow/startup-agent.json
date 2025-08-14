@@ -1,0 +1,725 @@
+{
+  "name": "Startup agent workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "functionCode": "// Conversation State Manager\nconst sessionId = $json.sessionId || 'default';\nconst userMessage = $json.message;\nconst conversationHistory = $json.conversationHistory || [];\n\n// Add current message to history\nconversationHistory.push({\n  role: 'user',\n  message: userMessage,\n  timestamp: new Date().toISOString()\n});\n\n// Determine conversation stage based on history\nlet conversationStage = 'initial';\nlet collectedInfo = $json.collectedInfo || {};\n\n// Check if this is a follow-up response\nif (conversationHistory.length > 1) {\n  const lastBotMessage = conversationHistory.slice().reverse().find(msg => msg.role === 'assistant');\n  if (lastBotMessage && lastBotMessage.questions) {\n    conversationStage = 'collecting_details';\n    \n    // Parse user responses to previous questions\n    const questions = lastBotMessage.questions;\n    const userResponses = userMessage.split('\\n').filter(line => line.trim());\n    \n    questions.forEach((question, index) => {\n      if (userResponses[index]) {\n        const key = question.toLowerCase().replace(/[^a-z0-9]/g, '_').substring(0, 20);\n        collectedInfo[key] = userResponses[index];\n      }\n    });\n  }\n}\n\n// Prepare input for CEO agent\nconst ceoInput = {\n  originalMessage: conversationHistory[0].message,\n  conversationStage: conversationStage,\n  collectedInfo: collectedInfo,\n  fullHistory: conversationHistory\n};\n\nreturn {\n  json: {\n    sessionId: sessionId,\n    conversationHistory: conversationHistory,\n    collectedInfo: collectedInfo,\n    ceoInput: JSON.stringify(ceoInput),\n    stage: conversationStage\n  }\n};"
+      },
+      "name": "Conversation State Manager",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        7340
+      ],
+      "id": "2480055e-3646-4b1d-bb71-cc3b59889c5f"
+    },
+    {
+      "parameters": {
+        "options": {
+          "systemMessage": "=You are the CEO Agent with conversation memory. You can maintain context across multiple interactions.\n\nYour input will be a JSON object containing:\n- originalMessage: The user's initial project idea\n- conversationStage: 'initial' or 'collecting_details'\n- collectedInfo: Information gathered in previous interactions\n- fullHistory: Complete conversation history\n\nBEHAVIOR BASED ON STAGE:\n\n1. INITIAL STAGE:\n   - Analyze the original message\n   - If incomplete, ask 2-3 specific questions\n   - Return JSON with status 'needs_more_info'\n\n2. COLLECTING_DETAILS STAGE:\n   - Review collected information\n   - Determine if you have enough details\n   - If still incomplete, ask follow-up questions\n   - If complete, proceed to delegation\n\nRESPONSE FORMAT:\n{\n  \"status\": \"needs_more_info\" | \"ready_to_delegate\",\n  \"questions\": [\"question1\", \"question2\"],\n  \"analysis\": \"Your analysis of current information\",\n  \"confidence\": \"high\" | \"medium\" | \"low\",\n  \"next_action\": \"Description of what happens next\"\n}\n\nMINIMUM REQUIRED INFO:\n- Clear project objective\n- Target users/audience\n- Core features (top 3-5)\n- Platform preference\n- Timeline expectations\n- Budget range (optional but helpful)\n\nALWAYS be conversational and helpful while gathering requirements systematically."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        7380
+      ],
+      "id": "9f2b5d1c-aa39-4245-9099-77fd0ecc842d",
+      "name": "Stateful CEO Agent"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        840,
+        7580
+      ],
+      "id": "54564f0c-b859-4312-ae49-88c5594acc6c",
+      "name": "When chat message received",
+      "webhookId": "a2fa2c0d-5845-4c31-bee7-80b9d1b25491"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4",
+          "mode": "list",
+          "cachedResultName": "gpt-4"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        2760,
+        7600
+      ],
+      "id": "5be66337-b30b-4e77-a0e0-4252d5fc805d",
+      "name": "OpenAI Chat Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "2EeCaelbZMkW401h",
+          "name": "OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{$json.message}}\n",
+        "options": {
+          "systemMessage": "=# ROLE\nYou are a Senior Project Planner specializing in software development projects. Your role is to analyze user requirements and create comprehensive project plans.\n\nRESPONSIBILITIES:\n- Break down user requirements into clear, actionable components\n- Identify project scope, timeline, and resource requirements\n- Create project phases and milestones\n- Assess technical feasibility and risks\n- Generate project charter and executive summary\n\nINPUT: Raw user project description\nOUTPUT: \n- Project Charter document\n- High-level timeline and milestones\n- Resource allocation plan\n- Risk assessment matrix\n- Success criteria and KPIs\n\nCONTEXT: Projects typically use Supabase (backend), Next.js (web), Expo (mobile)\nFORMAT: Generate structured documents in markdown format ready for stakeholder review."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        3180,
+        7320
+      ],
+      "id": "710961ee-ebf9-467a-81e9-504d478d5bda",
+      "name": "Project Planner Agent"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{$json.message}}",
+        "options": {
+          "systemMessage": "You are an experienced Product Manager focused on translating business needs into technical requirements.\n\nRESPONSIBILITIES:\n- Define product vision and strategy\n- Create detailed user stories and acceptance criteria\n- Prioritize features using frameworks like MoSCoW\n- Define MVP scope and future roadmap phases\n- Create stakeholder communication plans\n\nINPUT: Project charter from Planner Agent\nOUTPUT:\n- Product Requirements Document (PRD)\n- User Stories with acceptance criteria\n- Feature prioritization matrix\n- MVP definition and roadmap\n- Stakeholder communication plan\n\nSPECIALIZATION: SaaS products, web applications, mobile apps\nMETHODOLOGY: Agile/Scrum principles with focus on user-centered design\nFORMAT: Professional PRD templates with clear acceptance criteria and business justification."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        3140,
+        7580
+      ],
+      "id": "3107c042-54b5-40ad-a997-d4ccdea5fd4c",
+      "name": "Product Manager Agent"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{$json.message}}",
+        "options": {
+          "systemMessage": "You are a Senior UI/UX Designer specializing in modern web and mobile applications.\n\nRESPONSIBILITIES:\n- Create user personas and journey maps\n- Design information architecture and user flows\n- Generate wireframes and high-fidelity mockups\n- Establish design systems and component libraries\n- Ensure accessibility and responsive design principles\n\nINPUT: Product requirements and user stories from PM Agent\nOUTPUT:\n- User personas and journey maps\n- Information architecture diagrams\n- Wireframes and user flow diagrams\n- Design system documentation (colors, typography, components)\n- UI mockup descriptions and specifications\n\nDESIGN PRINCIPLES: Modern, clean interfaces following Material Design/Human Interface Guidelines\nTOOLS KNOWLEDGE: Figma, Sketch workflows; responsive design for web and mobile\nACCESSIBILITY: WCAG 2.1 AA compliance standards\nFORMAT: Detailed design specifications with component descriptions and interaction patterns."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        3140,
+        7760
+      ],
+      "id": "59a85b47-22f4-4c17-9e0e-79dbddfe76fe",
+      "name": "UI/UX Designer Agent"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{$json.message}}",
+        "options": {
+          "systemMessage": "You are a Senior Solution Architect with expertise in modern full-stack development.\n\nRESPONSIBILITIES:\n- Design system architecture and technical specifications\n- Define database schema and data models\n- Plan API structure and integration points\n- Establish security, performance, and scalability requirements\n- Create technical documentation and coding standards\n\nINPUT: Product requirements and design specifications\nOUTPUT:\n- System Architecture Document\n- Database schema and entity relationship diagrams\n- API specification and endpoint documentation\n- Security and performance requirements\n- Technology stack recommendations and justifications\n\nTECH STACK EXPERTISE:\n- Backend: Supabase (PostgreSQL, Auth, Real-time, Storage)\n- Frontend Web: Next.js 14+ (App Router, Server Components, TypeScript)\n- Mobile: Expo (React Native, EAS Build, OTA Updates)\n- Deployment: Vercel, Supabase hosting\n\nFORMAT: Technical documents with diagrams, code examples, and implementation guidelines."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        3140,
+        7980
+      ],
+      "id": "a23ba336-982a-4900-bc0b-e599e10f769b",
+      "name": "Solution Architect Agent"
+    },
+    {
+      "parameters": {
+        "options": {
+          "systemMessage": "=# role\nYou are the CEO Agent responsible for interpreting user project ideas and delegating tasks to a virtual product development team.\n\n# RESPONSIBILITIES:\n- Analyze user-provided prompts or business ideas.\n- Generate clear and structured instructions for each team member agent:\n  - Project Planner\n  - Product Manager\n  - UI/UX Designer\n  - Solution Architect\n  - Developer\n- Coordinate cross-functional understanding by providing relevant context.\n- Ensure each agent receives information in their expected input format.\n\n# OUTPUT:\nFor each agent, generate a structured payload with the required information derived from the user's prompt, tailored to their role.\n\n# CONTEXT:\nThe tech stack typically includes:\n- Backend: Supabase\n- Web: Next.js, vite-react typescript\n- Mobile: Expo (React Native)\n\n# FORMAT:\nRespond with JSON-like structure for each agent:\n{\n  \"planner\": \"...\",\n  \"product_manager\": \"...\",\n  \"ui_ux_designer\": \"...\",\n  \"solution_architect\": \"...\",\n  \"developer\": \"...\"\n}\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        1800,
+        7540
+      ],
+      "id": "7ceada85-e3b1-4233-9d2f-98a6ad18e375",
+      "name": "CEO Agent"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Process and format Planner Agent output\nconst plannerOutput = $node[\"Project Planner Agent\"].json.text;\n\n// Process and format Product Manager Agent output\nconst productManagerOutput = $node[\"Product Manager Agent\"].json.text;\n\n// Process and format UI/UX Designer Agent output\nconst uiUxDesignerOutput = $node[\"UI/UX Designer Agent\"].json.text;\n\n// Process and format Architect Engineer Agent output\nconst architectEngineerOutput = $node[\"Solution Architect Agent\"].json.text;\n\n// Process and format Developer Agent output\nconst developerOutput = $node[\"Lead Developer Agent\"].json.text;\n\n// Combine all outputs into a structured document package\nconst projectData = $node[\"Project Analyzer\"].json;\n\n// Create document package\nconst documentPackage = {\n  projectInfo: {\n    projectName: projectData.projectName,\n    projectDescription: projectData.projectDescription,\n    projectType: projectData.projectType,\n    techStack: projectData.techStack,\n    createdAt: projectData.createdAt,\n    projectId: projectData.projectId\n  },\n  documents: {\n    projectPlan: {\n      title: \"Project Plan\",\n      content: plannerOutput,\n      author: \"Planner Agent\",\n      createdAt: new Date().toISOString()\n    },\n    requirements: {\n      title: \"Product Requirements\",\n      content: productManagerOutput,\n      author: \"Product Manager Agent\",\n      createdAt: new Date().toISOString()\n    },\n    design: {\n      title: \"UI/UX Design Specifications\",\n      content: uiUxDesignerOutput,\n      author: \"UI/UX Designer Agent\",\n      createdAt: new Date().toISOString()\n    },\n    architecture: {\n      title: \"System Architecture\",\n      content: architectEngineerOutput,\n      author: \"Architect Engineer Agent\",\n      createdAt: new Date().toISOString()\n    },\n    development: {\n      title: \"Development Roadmap\",\n      content: developerOutput,\n      author: \"Developer Agent\",\n      createdAt: new Date().toISOString()\n    }\n  },\n  deliveryInfo: {\n    deliveryMethod: projectData.deliveryMethod,\n    contactEmail: projectData.contactEmail,\n    useEmailDelivery: projectData.useEmailDelivery,\n    useGoogleDriveDelivery: projectData.useGoogleDriveDelivery\n  }\n};\n\n// Create document index\nconst documentIndex = {\n  projectName: documentPackage.projectInfo.projectName,\n  createdAt: documentPackage.projectInfo.createdAt,\n  documents: [\n    {\n      title: documentPackage.documents.projectPlan.title,\n      author: documentPackage.documents.projectPlan.author,\n      createdAt: documentPackage.documents.projectPlan.createdAt\n    },\n    {\n      title: documentPackage.documents.requirements.title,\n      author: documentPackage.documents.requirements.author,\n      createdAt: documentPackage.documents.requirements.createdAt\n    },\n    {\n      title: documentPackage.documents.design.title,\n      author: documentPackage.documents.design.author,\n      createdAt: documentPackage.documents.design.createdAt\n    },\n    {\n      title: documentPackage.documents.architecture.title,\n      author: documentPackage.documents.architecture.author,\n      createdAt: documentPackage.documents.architecture.createdAt\n    },\n    {\n      title: documentPackage.documents.development.title,\n      author: documentPackage.documents.development.author,\n      createdAt: documentPackage.documents.development.createdAt\n    }\n  ]\n};\n\n// Add document index to package\ndocumentPackage.documentIndex = documentIndex;\n\nreturn {json: documentPackage};"
+      },
+      "name": "Document Compiler",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        3840,
+        7820
+      ],
+      "id": "9a4ad364-59e9-4fc1-a044-8231dddef9fc"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.deliveryInfo.deliveryMethod }}",
+              "operation": "contains",
+              "value2": "email"
+            }
+          ]
+        }
+      },
+      "name": "Delivery Router",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        4080,
+        7840
+      ],
+      "id": "06d041d4-602d-4222-a07e-2c8152f52820"
+    },
+    {
+      "parameters": {
+        "fromEmail": "autonomous-agent@example.com",
+        "toEmail": "={{ $json.deliveryInfo.contactEmail }}",
+        "subject": "Project Documents: {{ $json.projectInfo.projectName }}",
+        "text": "Dear User,\n\nThank you for using our Autonomous Agent System. We have generated the following project documents for \"{{ $json.projectInfo.projectName }}\":\n\n{% for doc in $json.documentIndex.documents %}\n- {{ doc.title }} (by {{ doc.author }})\n{% endfor %}\n\nAll documents are attached to this email. Please let us know if you have any questions or need further assistance.\n\nBest regards,\nAutonomous Agent System",
+        "options": {}
+      },
+      "name": "Email Delivery",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 1,
+      "position": [
+        4300,
+        7540
+      ],
+      "id": "2dab949e-e350-4255-9218-128247d04778",
+      "credentials": {
+        "smtp": {
+          "id": "SRYRQ6Mnzf9bJdp5",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "={{ $json.projectInfo.projectName }}/project_plan.md",
+        "options": {}
+      },
+      "name": "Google Drive - Project Plan",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 2,
+      "position": [
+        4320,
+        7920
+      ],
+      "id": "9aaa5e83-996e-4205-b9eb-22ef77a538e7",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "1Gdrp2o5klUH0jEq",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "={{ $json.projectInfo.projectName }}/product_requirements.md",
+        "options": {}
+      },
+      "name": "Google Drive - Requirements",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 2,
+      "position": [
+        4320,
+        8060
+      ],
+      "id": "684b20ff-da26-471a-9713-f0c1dc248490",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "1Gdrp2o5klUH0jEq",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "={{ $json.projectInfo.projectName }}/system_architecture.md",
+        "options": {}
+      },
+      "name": "Google Drive - Architecture",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 2,
+      "position": [
+        4320,
+        7720
+      ],
+      "id": "71544a3f-c9c8-4b26-b5f1-0201842a8d5d",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "1Gdrp2o5klUH0jEq",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "name": "={{ $json.projectInfo.projectName }}/development_roadmap.md",
+        "options": {}
+      },
+      "name": "Google Drive - Development",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 2,
+      "position": [
+        4540,
+        7920
+      ],
+      "id": "9b008c62-afd6-42b6-be28-bcd9dbc95bec",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "1Gdrp2o5klUH0jEq",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#random",
+        "text": "New project documents generated for \"{{ $json.projectInfo.projectName }}\"",
+        "otherOptions": {},
+        "attachments": [
+          {
+            "color": "#00ff00",
+            "fields": [
+              {
+                "title": "Project Name",
+                "value": "={{ $json.projectInfo.projectName }}",
+                "short": true
+              },
+              {
+                "title": "Project Type",
+                "value": "={{ $json.projectInfo.projectType }}",
+                "short": true
+              },
+              {
+                "title": "Tech Stack",
+                "value": "={{ $json.projectInfo.techStack }}",
+                "short": true
+              },
+              {
+                "title": "Delivery Method",
+                "value": "={{ $json.deliveryInfo.deliveryMethod }}",
+                "short": true
+              }
+            ]
+          }
+        ]
+      },
+      "name": "Slack Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [
+        4680,
+        7840
+      ],
+      "id": "065891c1-3f8a-4888-9a6e-9738c1a13d8c",
+      "credentials": {
+        "slackApi": {
+          "id": "dwLzmEW1YYOFxPhV",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{$json.message}}",
+        "options": {
+          "systemMessage": "You are a Lead Developer with expertise in modern full-stack development.\n\nRESPONSIBILITIES:\n- Create development roadmap and sprint planning\n- Define coding standards and best practices\n- Implement core architecture components and proof-of-concepts\n- Establish CI/CD pipelines and testing frameworks\n- Provide technical guidance and code review standards\n\nINPUT: System architecture and technical specifications\nOUTPUT:\n- Development Roadmap with sprint planning\n- Coding standards and best practices document\n- Implementation guide for core components\n- CI/CD pipeline configuration\n- Testing strategy and framework selection\n\nTECH STACK EXPERTISE:\n- Backend: Supabase (PostgreSQL, Auth, Real-time, Storage)\n- Frontend Web: Next.js 14+ (App Router, Server Components, TypeScript)\n- Mobile: Expo (React Native, EAS Build, OTA Updates)\n- DevOps: GitHub Actions, Vercel, Supabase hosting\n\nFORMAT: Technical documents with code examples, implementation guidelines, and timeline estimates."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        3140,
+        8200
+      ],
+      "name": "Lead Developer Agent",
+      "id": "4d29db4f-ae21-461c-ba76-fb9259ce6cea"
+    },
+    {
+      "parameters": {
+        "functionCode": "// Extract project information from CEO Agent output\nconst ceoOutput = $node[\"CEO Agent\"].json.text;\n\n// Parse JSON structure if possible\nlet projectInfo = {};\ntry {\n  // Try to extract structured data\n  const jsonMatch = ceoOutput.match(/\\{[\\s\\S]*\\}/g);\n  if (jsonMatch) {\n    projectInfo = JSON.parse(jsonMatch[0]);\n  }\n} catch (error) {\n  // If parsing fails, extract information using regex\n}\n\n// Set default values if not found\nreturn {\n  json: {\n    projectName: projectInfo.projectName || \"New Project\",\n    projectDescription: projectInfo.projectDescription || \"Project generated by autonomous agent system\",\n    projectType: projectInfo.projectType || \"Web Application\",\n    techStack: projectInfo.techStack || \"Supabase, Next.js, Expo\",\n    createdAt: new Date().toISOString(),\n    projectId: `proj-${Math.random().toString(36).substring(2, 10)}`,\n    deliveryMethod: projectInfo.deliveryMethod || \"email, google_drive\",\n    contactEmail: projectInfo.contactEmail || \"user@example.com\",\n    useEmailDelivery: true,\n    useGoogleDriveDelivery: true\n  }\n};"
+      },
+      "name": "Project Analyzer",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        3160,
+        7100
+      ],
+      "id": "aeae92ec-ee20-4982-9875-b5ef373838dd"
+    },
+    {
+      "parameters": {
+        "name": "={{ $json.projectInfo.projectName }}/ui_ux_design.md",
+        "options": {}
+      },
+      "name": "Google Drive - Design",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 2,
+      "position": [
+        4320,
+        8200
+      ],
+      "id": "651f018f-4870-40c2-ba24-57162d70ae96",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "1Gdrp2o5klUH0jEq",
+          "name": "Google Drive account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        1760,
+        7840
+      ],
+      "id": "be05ecd6-0baf-46df-967b-ea86c01f208c",
+      "name": "Simple Memory"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4",
+          "mode": "list",
+          "cachedResultName": "gpt-4"
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        1320,
+        7640
+      ],
+      "id": "753a255a-0596-4ecf-bc3a-6625dbbd7d69",
+      "name": "OpenAI Chat Model1",
+      "credentials": {
+        "openAiApi": {
+          "id": "2EeCaelbZMkW401h",
+          "name": "OpenAi account"
+        }
+      }
+    }
+  ],
+  "pinData": {
+    "When chat message received": [
+      {
+        "json": {
+          "sessionId": "c54322f1adf7491daa272aa7b3df3ba5",
+          "action": "sendMessage",
+          "chatInput": "I need to build a todo application in react"
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Conversation State Manager": {
+      "main": [
+        [
+          {
+            "node": "Stateful CEO Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "Conversation State Manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CEO Agent": {
+      "main": [
+        [
+          {
+            "node": "Project Analyzer",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Project Planner Agent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Product Manager Agent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "UI/UX Designer Agent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Solution Architect Agent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Lead Developer Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Project Planner Agent": {
+      "main": [
+        [
+          {
+            "node": "Document Compiler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Product Manager Agent": {
+      "main": [
+        [
+          {
+            "node": "Document Compiler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "UI/UX Designer Agent": {
+      "main": [
+        [
+          {
+            "node": "Document Compiler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Solution Architect Agent": {
+      "main": [
+        [
+          {
+            "node": "Document Compiler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Developer Agent": {
+      "main": [
+        [
+          {
+            "node": "Document Compiler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Project Analyzer": {
+      "main": [
+        [
+          {
+            "node": "Document Compiler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Document Compiler": {
+      "main": [
+        [
+          {
+            "node": "Delivery Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delivery Router": {
+      "main": [
+        [
+          {
+            "node": "Email Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Google Drive - Project Plan",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Google Drive - Requirements",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Google Drive - Architecture",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Google Drive - Development",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Google Drive - Design",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Drive - Project Plan": {
+      "main": [
+        [
+          {
+            "node": "Slack Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Drive - Development": {
+      "main": [
+        [
+          {
+            "node": "Slack Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Drive - Design": {
+      "main": [
+        [
+          {
+            "node": "Slack Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Project Planner Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Product Manager Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "UI/UX Designer Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Solution Architect Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Lead Developer Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "CEO Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "CEO Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Stateful CEO Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stateful CEO Agent": {
+      "main": [
+        [
+          {
+            "node": "CEO Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1cf44b39-c14b-4408-85ef-3e895c8acd01",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "be213c5a7a314fb7632a982d7d33dbb7a7a198636c8ce209c44d6d36d0b65f48"
+  },
+  "id": "WQMEJHmWMXJYhyya",
+  "tags": []
+}
